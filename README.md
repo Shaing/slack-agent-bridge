@@ -83,7 +83,7 @@ With `CC_MODEL_ROUTER=on`, the first message of a new thread is classified by je
 |---|---|---|
 | simple | read-only lookups, status checks, listings, short explanations, chit-chat | `CC_SIMPLE_MODEL` / `CC_SIMPLE_EFFORT` (default `claude-sonnet-5-5` / `high`) |
 | standard | changes files, settings or services, troubleshooting, reviews, design | the default (`CC_MODEL`, CLI effort) |
-| heavy | `/sync`, `/closeout`, whole-project research, large design | the default, plus a hint to try `model:fable` |
+| heavy | `/sync`, `/closeout`, whole-project research, large design | the default (the `model:fable` hint was dropped 2026-10-01: Fable isn't on the Enterprise plan) |
 
 ```
 you:  目前ollama-mcp 狀態如何?

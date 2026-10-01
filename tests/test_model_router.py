@@ -60,8 +60,7 @@ async def test_standard_heavy_and_failure_keep_default(tmp_path, monkeypatch):
         await b.handle_message({**IM, "ts": "1.0", "text": "升級 claude-agent-sdk 並跑測試"})
         req = runner.requests[0]
         assert req.model is None and req.effort is None and not b.sessions.records["D1:1.0"].routed
-        hint = any("`!model fable`" in t for t in texts(slack))
-        assert hint == (tier == "heavy")
+        assert not any("router:" in t for t in texts(slack))
 
 
 async def test_prefixes_skip_router(tmp_path, monkeypatch):

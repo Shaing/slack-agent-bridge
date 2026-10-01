@@ -274,9 +274,7 @@ class Bridge:
                 self.sessions.persist()
                 return f"`{s.simple_model}`/{s.simple_effort} (router: simple) · `!model default` for the usual model"
             self.sessions.persist()
-            if record.tier == "heavy":
-                return "router: big task — `!model fable` if it needs more"
-            return ""
+            return ""  # heavy used to hint `!model fable`; Fable isn't on the Enterprise plan (2026-10-01)
         if record.tier != "simple":
             return ""
         history = [{"role": "assistant", "content": record.last_answer}] if record.last_answer else None
