@@ -104,6 +104,8 @@ class Settings:
     model_router: str = "off"
     simple_model: str = "claude-sonnet-5-5"
     simple_effort: str = "high"
+    # `!todo`: the memo it lists (default: TODO.md in the default cwd).
+    todo_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -186,6 +188,7 @@ class Settings:
             model_router=model_router,
             simple_model=_env("CC_SIMPLE_MODEL") or "claude-sonnet-5-5",
             simple_effort=simple_effort,
+            todo_file=Path(os.path.expanduser(_env("CC_TODO_FILE"))) if _env("CC_TODO_FILE") else None,
         )
 
 

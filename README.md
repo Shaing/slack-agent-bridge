@@ -72,6 +72,7 @@ only to that thread.
 | `!cwd /path` | Set cwd for a thread that hasn't started yet |
 | `!effort [level\|default]` | Show / set this thread's effort (`low` … `max`); from the next turn |
 | `!claude [text]` | In a thread the local model answered: hand it to Claude |
+| `!todo [list]` | Open items of a TODO.md memo, each with a one-line local-model summary, plus running threads (see below) |
 | `!help` | Command list with the current defaults |
 
 ## Model router: which Claude for a new thread (optional)
@@ -100,6 +101,30 @@ you:  目前ollama-mcp 狀態如何?
   estimates what the simple tier would have saved.
 * Numbers behind the defaults (six real simple tasks, 2026-09-30): Opus/xhigh $2.38 and 61 s
   median, Sonnet 5.5/high $0.68 and ~26 s, both adequate on 6/6 (details in `~/work/jev/README.md`).
+
+## `!todo`: what is open, without starting Claude
+
+`!todo` answers from cc-slack itself in a few seconds. It never starts a Claude session.
+It reads `CC_TODO_FILE`, or `TODO.md` in `CC_DEFAULT_CWD` if that is unset:
+
+* **The list is parsed, not generated.** The bot reads each `## ` section and its unchecked
+  `- [ ]` items. An item's title is its bold lead, or its first clause if there is no bold.
+  Sections without checkboxes show their table rows. If a heading says `（N 項）` and the
+  count is wrong, the bot warns. It then reports which threads are running, plus the
+  service and git status from the `todo-refresh` snapshot between
+  `<!-- auto:start -->` / `<!-- auto:end -->`, with the snapshot's age.
+* **Summaries come from the local model (`CC_LOCAL_MODEL`).** It condenses one item at a
+  time into one line: no thinking, temperature 0, JSON output. A summary is dropped, with
+  the reason shown, if:
+  * a command, path, id, version or date in it is not copied verbatim from that item;
+  * it says "建議 (x)" and the item has no such recommendation;
+  * it contains simplified characters;
+  * it is over 80 characters.
+
+  Before dropping, the model gets one retry and is told what was wrong. Common mainland
+  terms (默認, 代碼, …) are replaced with Taiwan usage. The list is posted at once and
+  the summaries are edited into the same message when they are ready.
+* `!todo list` skips the model.
 
 ## Lane router: Claude or the local model (optional)
 

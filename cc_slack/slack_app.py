@@ -7,16 +7,17 @@ import logging
 import re
 import time
 from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
 from slack_bolt.app.async_app import AsyncApp
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
-from . import lanes
+from . import lanes, todo
 from .config import EFFORTS, ConfigError, Settings, resolve_cwd
 from .permissions import PromptRegistry, SlackPrompter, parse_action_value
-from .render import slack_text_to_plain
+from .render import md_to_mrkdwn, slack_text_to_plain, split_for_slack
 from .runner import Decision, Runner, TurnHandle, TurnRequest, TurnResult
 from .store import SessionRegistry, ThreadSession
 from .stream import ChannelGate, TurnOutput
@@ -43,6 +44,7 @@ Commands (in a thread or top-level):
 • `!model [name|default]` — show / set the model for this thread (e.g. `sonnet`, `opus`, `haiku`, a full model id)
 • `!effort [low|medium|high|xhigh|max|default]` — show / set the effort for this thread (from the next turn)
 • `!claude [text]` — in a thread the local model answered: hand it to Claude (with the local exchange as context)
+• `!todo [list]` — open items of `{todo_file}`, each with a one-line local-model summary (`list`: no model); plus running threads
 Model router: `{model_router}` — simple lookups run on `{simple_model}`/{simple_effort}; `model:` or `effort:` before the prompt skips it.
 Lane router: `{router}` — `lane:local` / `lane:claude` before a new thread's prompt forces the lane.
 Mode and model changes apply immediately, even to a turn that is already running.
@@ -489,8 +491,11 @@ class Bridge:
                     model_router=self.settings.model_router,
                     simple_model=self.settings.simple_model,
                     simple_effort=self.settings.simple_effort,
+                    todo_file=self._todo_path(),
                 ),
             )
+        elif name == "todo":
+            await self._todo(arg, channel, reply_ts)
         elif name == "status":
             await self._say(channel, reply_ts, self._status_text(session))
         elif name == "stop":
@@ -541,6 +546,55 @@ class Bridge:
                 await self.hand_off(session, arg or None, user_ts=ts)
         else:
             await self._say(channel, reply_ts, f"Unknown command `!{name}` — try `!help`.")
+
+    def _todo_path(self) -> Path:
+        return self.settings.todo_file or Path(self.settings.default_cwd) / "TODO.md"
+
+    def _running_lines(self) -> list[str]:
+        lines = []
+        for session in self.sessions.running():
+            r = session.record
+            waiting = " — waiting for your input" if self.prompts.for_thread(r.thread_key) else ""
+            lines.append(f"`{r.cwd}` · {r.turns} turns · session `{(r.session_id or '-')[:8]}`{waiting}")
+        return lines
+
+    async def _todo(self, arg: str, channel: str, reply_ts: str | None) -> None:
+        """Post the parsed list at once; with the model, edit the summaries in when they are ready."""
+        path = self._todo_path()
+        try:
+            memo = todo.parse(path)
+        except (OSError, UnicodeDecodeError) as exc:
+            await self._say(channel, reply_ts, f":x: can't read `{path}`: {exc}")
+            return
+        running = self._running_lines()
+        if arg.strip().lower() == "list":
+            for chunk in split_for_slack(md_to_mrkdwn(todo.render(memo, running, None)), self.settings.msg_max_chars):
+                await self._say(channel, reply_ts, chunk)
+            return
+        if not memo.items:
+            await self._say(channel, reply_ts, md_to_mrkdwn(todo.render(memo, running, None)))
+            return
+        model = self.settings.local_model
+        first = md_to_mrkdwn(todo.render(memo, running, None)) + f"\n_{model} 摘要產生中…_"
+        await self.gate.wait(channel)
+        try:
+            posted = await self.client.chat_postMessage(
+                channel=channel, thread_ts=reply_ts, text=split_for_slack(first, self.settings.msg_max_chars)[0], unfurl_links=False
+            )
+        except SlackApiError as exc:
+            log.error("postMessage failed: %s", exc.response.get("error"))
+            return
+        seconds = await todo.summarize(memo, self.settings.ollama_url, model)
+        rejected = [f"{i.section[:1]}-{i.number}: {i.problem}" for i in memo.items if i.problem]
+        log.info("todo: %d items summarised in %.1f s; no summary for %s", len(memo.items), seconds, rejected or "none")
+        chunks = split_for_slack(md_to_mrkdwn(todo.render(memo, running, model, seconds)), self.settings.msg_max_chars)
+        await self.gate.wait(channel)
+        try:
+            await self.client.chat_update(channel=channel, ts=posted["ts"], text=chunks[0])
+        except SlackApiError as exc:
+            log.error("chat_update failed: %s", exc.response.get("error"))
+        for chunk in chunks[1:]:
+            await self._say(channel, reply_ts, chunk)
 
     def _check_mode(self, value: str) -> str:
         mode = normalize_mode(value)
