@@ -17,7 +17,7 @@ WorkingDirectory=%h/work/slack-agent
 # as part of the values (CC_MAX_CONCURRENT="3  # ..."), and process env wins over the
 # file, so int() would fail at startup.
 # PATH matters for the tools Claude runs (git, node, uv, ...), not for finding claude.
-Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v22.12.0/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v22.23.4/bin:/usr/local/bin:/usr/bin:/bin
 Environment=CC_CLI_PATH=%h/.local/bin/claude
 ExecStart=%h/.local/bin/uv run --no-sync cc-slack
 Restart=on-failure
