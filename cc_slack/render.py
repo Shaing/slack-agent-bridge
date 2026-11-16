@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any
+import unicodedata
+from typing import Any, Callable
 
 FENCE_RE = re.compile(r"(```.*?```|```.*$)", re.S)
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
@@ -26,15 +27,119 @@ def _escape(text: str) -> str:
     return "\n".join(lines)
 
 
+# GFM tables. Slack has no table markup, so a table becomes a fenced block with padded columns
+# (CJK and emoji count as two columns), or, when that would be too wide to read, one bullet group per row.
+TABLE_MAX_WIDTH = 72
+TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+
+
+def _table_cells(line: str) -> list[str]:
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)]
+
+
+def _cell_plain(cell: str) -> str:
+    cell = re.sub(r"<br\s*/?>", " ", cell, flags=re.I)
+    cell = re.sub(r"!?\[([^\]]+)\]\([^)\s]+\)", r"\1", cell)
+    cell = re.sub(r"`([^`]+)`", r"\1", cell)
+    cell = re.sub(r"\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)", lambda m: m.group(1) or m.group(2), cell)
+    cell = re.sub(r"(?<![*\w])\*([^*]+?)\*(?![*\w])", r"\1", cell)
+    return re.sub(r"~~(.+?)~~", r"\1", cell)
+
+
+def _text_width(text: str) -> int:
+    width = prev = 0
+    for ch in text:
+        if ch == "\ufe0f":  # emoji presentation widens the previous narrow symbol (e.g. ⚠️)
+            width += 1 if prev == 1 else 0
+            prev = 2
+            continue
+        if ch in "\u200b\u200d\ufe0e" or unicodedata.combining(ch):
+            continue
+        prev = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        width += prev
+    return width
+
+
+def _pad(text: str, width: int, align: str) -> str:
+    gap = width - _text_width(text)
+    if align == "right":
+        return " " * gap + text
+    if align == "center":
+        return " " * (gap // 2) + text + " " * (gap - gap // 2)
+    return text + " " * gap
+
+
+def _render_table(header: list[str], aligns: list[str], rows: list[list[str]]) -> str | None:
+    """Fenced, column-aligned table; None when it would be wider than TABLE_MAX_WIDTH."""
+    grid = [[_cell_plain(c) for c in r] for r in [header, *rows]]
+    widths = [max(_text_width(r[i]) for r in grid) for i in range(len(header))]
+    if sum(widths) + 3 * (len(widths) - 1) > TABLE_MAX_WIDTH:
+        return None
+    lines = [" | ".join(_pad(c, w, a) for c, w, a in zip(r, widths, aligns)).rstrip() for r in grid]
+    lines.insert(1, "-+-".join("-" * w for w in widths))
+    return "```\n" + _escape("\n".join(lines)) + "\n```"
+
+
+def _table_as_list(header: list[str], rows: list[list[str]]) -> str:
+    """Markdown for a wide table: each row's first cell as a bold title, the rest as `header: value`."""
+    groups = []
+    for r in rows:
+        title = _cell_plain(r[0]) or "—"
+        items = [f"- {_cell_plain(h) or '—'}: {v}" for h, v in zip(header[1:], r[1:]) if v]
+        groups.append("\n".join([f"**{title}**", *items]))
+    return "\n\n".join(groups)
+
+
+def _convert_tables(text: str, keep: Callable[[str], str]) -> str:
+    """Replace GFM tables (header row + separator row); fenced output goes through `keep` so later passes skip it."""
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if (
+            i + 1 < len(lines)
+            and "|" in lines[i]
+            and "|" in lines[i + 1]
+            and TABLE_SEP_RE.match(lines[i + 1])
+            and len(_table_cells(lines[i])) == len(_table_cells(lines[i + 1]))
+        ):
+            header = _table_cells(lines[i])
+            aligns = []
+            for spec in _table_cells(lines[i + 1]):
+                right, left = spec.endswith(":"), spec.startswith(":")
+                aligns.append("center" if left and right else "right" if right else "left")
+            rows = []
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
+                cells = _table_cells(lines[i])
+                rows.append((cells + [""] * len(header))[: len(header)])
+                i += 1
+            fenced = _render_table(header, aligns, rows)
+            if fenced is None:
+                out.append(_table_as_list(header, rows))
+            else:
+                out.append(keep(fenced))
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
 def _convert_prose(text: str) -> str:
-    # protect inline code
+    # protect inline code and rendered tables
     codes: list[str] = []
 
-    def stash(m: re.Match[str]) -> str:
-        codes.append(m.group(0))
+    def keep(chunk: str) -> str:
+        codes.append(chunk)
         return f"\x00{len(codes) - 1}\x00"
 
-    text = INLINE_CODE_RE.sub(stash, text)
+    text = _convert_tables(text, keep)
+    text = INLINE_CODE_RE.sub(lambda m: keep(m.group(0)), text)
     text = _escape(text)
 
     # links / images
@@ -61,25 +166,6 @@ def _convert_prose(text: str) -> str:
     text = re.sub(r"^(\s*)[-*+]\s+(?=\S)", lambda m: m.group(1) + ("◦ " if len(m.group(1)) >= 2 else "• "), text, flags=re.M)
     # horizontal rules
     text = re.sub(r"^\s*([-*_])\s*(\1\s*){2,}$", "", text, flags=re.M)
-
-    # tables -> fenced block
-    out_lines: list[str] = []
-    table: list[str] = []
-
-    def flush_table() -> None:
-        if table:
-            rows = [r for r in table if not re.match(r"^\s*\|?\s*:?-{2,}", r)]
-            out_lines.append("```\n" + "\n".join(rows) + "\n```")
-            table.clear()
-
-    for line in text.split("\n"):
-        if line.lstrip().startswith("|"):
-            table.append(line.strip())
-        else:
-            flush_table()
-            out_lines.append(line)
-    flush_table()
-    text = "\n".join(out_lines)
 
     # restore inline code
     return re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], text)

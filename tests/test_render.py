@@ -27,9 +27,29 @@ def test_bullets_and_rule():
     assert md_to_mrkdwn("- one\n  - two\n---\n* three") == "• one\n  ◦ two\n\n• three"
 
 
-def test_table_to_fence():
-    out = md_to_mrkdwn("| a | b |\n|---|---|\n| 1 | 2 |")
-    assert out == "```\n| a | b |\n| 1 | 2 |\n```"
+def test_table_to_aligned_fence():
+    out = md_to_mrkdwn("| a | bb |\n|---|---|\n| 111 | 2 |")
+    assert out == "```\na   | bb\n----+---\n111 | 2\n```"
+
+
+def test_table_cjk_width_alignment_and_inline_markup():
+    src = "| 項目 | n |\n|:--|--:|\n| **cc-slack** | 3 |\n| `jev` ⚠️ | 12 |"
+    assert md_to_mrkdwn(src) == "```\n項目     |  n\n---------+---\ncc-slack |  3\njev ⚠️   | 12\n```"
+
+
+def test_table_without_outer_pipes_and_escaped_pipe():
+    out = md_to_mrkdwn("before\n\nk | v\n--- | ---\nx \\| y | <1>\n\nafter")
+    assert out == "before\n\n```\nk     | v\n------+----\nx | y | &lt;1&gt;\n```\n\nafter"
+
+
+def test_wide_table_becomes_bullets():
+    long = "很長的說明" * 10
+    out = md_to_mrkdwn(f"| name | desc | note |\n|---|---|---|\n| **a** | {long} | `x` |\n| b | short | |")
+    assert out == f"*a*\n• desc: {long}\n• note: `x`\n\n*b*\n• desc: short"
+
+
+def test_pipe_line_without_separator_is_not_a_table():
+    assert md_to_mrkdwn("a | b\nc | d") == "a | b\nc | d"
 
 
 def test_blockquote_kept():
