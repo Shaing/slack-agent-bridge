@@ -182,3 +182,56 @@ async def test_todo_list_skips_the_model_and_reports_missing_file(tmp_path, monk
     await b.handle_message({**IM, "ts": "2.0", "text": "!todo list"})
     text = slack.of("post")[-1]["text"]
     assert "要不要 push `abc1234`" in text and "↳" not in text and not slack.of("update")
+
+
+class ShortEditSlack(FakeSlack):
+    """chat.update rejects texts longer than `max_edit` the way Slack does (msg_too_long)."""
+
+    def __init__(self, max_edit: int) -> None:
+        super().__init__()
+        self.max_edit = max_edit
+
+    async def chat_update(self, **kw):
+        from slack_sdk.errors import SlackApiError
+
+        if len(kw["text"]) > self.max_edit:
+            self.calls.append(("update-rejected", kw))
+            raise SlackApiError("msg_too_long", {"ok": False, "error": "msg_too_long"})
+        return await super().chat_update(**kw)
+
+
+LONG_MEMO = "# 備忘錄\n\n## 一、要你執行（40 項）\n\n" + "".join(
+    f"- [ ] **第 {n} 項：把 `svc-{n}` 的設定檔整理好**：說明文字，說明文字，說明文字。\n" for n in range(1, 41)
+)
+
+
+async def _run_todo(tmp_path, monkeypatch, max_edit):
+    write_memo(tmp_path, LONG_MEMO)
+    settings = make_settings(tmp_path)
+    slack = ShortEditSlack(max_edit)
+    b = Bridge(settings, slack, ScriptedRunner(), SessionRegistry(ThreadStore(settings.state_file)))
+    b.gate.min_interval = 0
+    await b.startup()
+
+    async def fake_chat(http, url, model, messages):
+        return "照原文指令處理"
+
+    monkeypatch.setattr(todo, "_chat", fake_chat)
+    before = len(slack.of("post"))
+    await b.handle_message({**IM, "ts": "1.0", "text": "!todo"})
+    return settings, slack, slack.of("post")[before + 1 :]
+
+
+async def test_todo_retries_a_rejected_edit_with_smaller_chunks(tmp_path, monkeypatch):
+    settings, slack, extra = await _run_todo(tmp_path, monkeypatch, max_edit=1200)
+    assert slack.of("update-rejected")  # the full-size edit was refused
+    edited = slack.of("update")[-1]["text"]
+    assert len(edited) <= 1200 and "↳ 照原文指令處理" in edited
+    shown = edited + "".join(p["text"] for p in extra)
+    assert shown.count("↳ 照原文指令處理") == 40
+
+
+async def test_todo_posts_summaries_when_no_edit_fits(tmp_path, monkeypatch):
+    settings, slack, extra = await _run_todo(tmp_path, monkeypatch, max_edit=10)
+    assert not slack.of("update")
+    assert "".join(p["text"] for p in extra).count("↳ 照原文指令處理") == 40

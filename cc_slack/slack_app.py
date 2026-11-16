@@ -587,14 +587,30 @@ class Bridge:
         seconds = await todo.summarize(memo, self.settings.ollama_url, model)
         rejected = [f"{i.section[:1]}-{i.number}: {i.problem}" for i in memo.items if i.problem]
         log.info("todo: %d items summarised in %.1f s; no summary for %s", len(memo.items), seconds, rejected or "none")
-        chunks = split_for_slack(md_to_mrkdwn(todo.render(memo, running, model, seconds)), self.settings.msg_max_chars)
+        full = md_to_mrkdwn(todo.render(memo, running, model, seconds))
+        # chat.update answered msg_too_long to a CJK-heavy edit under msg_max_chars that chat.postMessage
+        # had accepted at the same size (2026-11-16), so retry the edit with smaller chunks; if that
+        # fails too, post everything as new messages rather than losing the summaries.
+        small = max(1000, self.settings.msg_max_chars // 3)
+        for size in (self.settings.msg_max_chars, small):
+            chunks = split_for_slack(full, size)
+            error = await self._edit(channel, posted["ts"], chunks[0])
+            if error != "msg_too_long":
+                break
+        rest = chunks[1:] if error is None else split_for_slack(full, small)
+        for chunk in rest:
+            await self._say(channel, reply_ts, chunk)
+
+    async def _edit(self, channel: str, ts: str, text: str) -> str | None:
+        """chat.update; returns Slack's error code, or None on success."""
         await self.gate.wait(channel)
         try:
-            await self.client.chat_update(channel=channel, ts=posted["ts"], text=chunks[0])
+            await self.client.chat_update(channel=channel, ts=ts, text=text)
         except SlackApiError as exc:
-            log.error("chat_update failed: %s", exc.response.get("error"))
-        for chunk in chunks[1:]:
-            await self._say(channel, reply_ts, chunk)
+            error = exc.response.get("error") or "unknown"
+            log.error("chat_update failed: %s (%d chars)", error, len(text))
+            return error
+        return None
 
     def _check_mode(self, value: str) -> str:
         mode = normalize_mode(value)
