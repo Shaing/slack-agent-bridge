@@ -89,6 +89,7 @@ class Settings:
     turn_timeout_s: float = 0
     background_wait_s: float = 3600
     model: str | None = None
+    effort: str | None = None  # None = the CLI default for the model
     default_mode: str = "default"
     allowed_modes: tuple[str, ...] = SAFE_MODES
     log_level: str = "INFO"
@@ -106,6 +107,9 @@ class Settings:
     simple_effort: str = "high"
     # `!todo`: the memo it lists (default: TODO.md in the default cwd).
     todo_file: Path | None = None
+    # Slack attachments are downloaded here (one sub-directory per thread) and shown to Claude.
+    files_dir: Path = Path("~/.cache/cc-slack/files").expanduser()
+    file_max_bytes: int = 50 * 1024 * 1024
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -151,6 +155,10 @@ class Settings:
         if simple_effort not in EFFORTS:
             raise ConfigError(f"CC_SIMPLE_EFFORT={simple_effort!r}; valid: {', '.join(EFFORTS)}")
 
+        effort = (_env("CC_EFFORT") or "").lower() or None
+        if effort is not None and effort not in EFFORTS:
+            raise ConfigError(f"CC_EFFORT={effort!r}; valid: {', '.join(EFFORTS)}")
+
         cli_path = _env("CC_CLI_PATH")
         if cli_path is None:
             candidate = Path.home() / ".local/bin/claude"
@@ -176,6 +184,7 @@ class Settings:
             turn_timeout_s=float(_env("CC_TURN_TIMEOUT_S") or 0),
             background_wait_s=float(_env("CC_BACKGROUND_WAIT_S") or 3600),
             model=_env("CC_MODEL"),
+            effort=effort,
             default_mode=default_mode,
             allowed_modes=allowed_modes,
             log_level=_env("CC_LOG_LEVEL") or "INFO",
@@ -189,6 +198,8 @@ class Settings:
             simple_model=_env("CC_SIMPLE_MODEL") or "claude-sonnet-5-5",
             simple_effort=simple_effort,
             todo_file=Path(os.path.expanduser(_env("CC_TODO_FILE"))) if _env("CC_TODO_FILE") else None,
+            files_dir=Path(os.path.expanduser(_env("CC_FILES_DIR") or "~/.cache/cc-slack/files")),
+            file_max_bytes=int(float(_env("CC_FILE_MAX_MB") or 50) * 1024 * 1024),
         )
 
 

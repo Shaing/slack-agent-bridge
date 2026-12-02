@@ -14,6 +14,7 @@ from slack_bolt.app.async_app import AsyncApp
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
+from . import files as slack_files
 from . import lanes, todo
 from .config import EFFORTS, ConfigError, Settings, resolve_cwd
 from .permissions import PromptRegistry, SlackPrompter, parse_action_value
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 PREFIX_RE = re.compile(r"^\s*(cwd|mode|model|lane|effort):[ \t]*(\S+)[ \t]*\n?", re.I)
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]*$")
 IGNORED_SUBTYPES = re.compile(r".+")
+HANDLED_SUBTYPES = (None, "file_share")  # file_share = a message with attachments
 
 HELP = """*cc-slack — Claude Code via Slack*
 Send me a DM to start a new Claude Code session; reply *in the thread* to continue it.
@@ -95,11 +97,15 @@ class Bridge:
         self._warned_users: set[str] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
         self.router_log = lanes.RouterLog(settings.router_log)
+        self.fetch_file: slack_files.Fetch = slack_files.http_fetch
 
     # -- lifecycle ---------------------------------------------------------- #
     async def startup(self) -> None:
         auth = await self.client.auth_test()
         self.bot_user_id = auth["user_id"]
+        scopes = (getattr(auth, "headers", None) or {}).get("x-oauth-scopes")
+        if scopes is not None and "files:read" not in scopes.split(","):
+            log.warning("bot token lacks files:read — Slack attachments can't be downloaded (update the app manifest)")
         log.info("connected as %s (%s) in team %s", auth.get("user"), self.bot_user_id, auth.get("team"))
         for record in self.sessions.in_flight():
             status_ts = (record.in_flight or {}).get("status_ts")
@@ -148,7 +154,7 @@ class Bridge:
         user = event.get("user")
         channel = event.get("channel")
         ts = event.get("ts")
-        if not user or not channel or not ts or event.get("bot_id") or event.get("subtype"):
+        if not user or not channel or not ts or event.get("bot_id") or event.get("subtype") not in HANDLED_SUBTYPES:
             return
         if user == self.bot_user_id or not self._dedupe(channel, ts):
             return
@@ -185,7 +191,7 @@ class Bridge:
             if prompt and prompt.kind == "question":
                 await self._answer_free_text(prompt, text, user)
                 return
-        if not text:
+        if not text and not event.get("files"):
             return
 
         opts: dict[str, str] = {}
@@ -203,7 +209,7 @@ class Bridge:
                 return
             session = self.sessions.create(channel, thread_ts, cwd, user, permission_mode=mode, model=model)
             session.record.effort = effort
-            if not text:
+            if not text and not event.get("files"):
                 await self._say(
                     channel,
                     thread_ts,
@@ -212,14 +218,46 @@ class Bridge:
                 )
                 return
 
-        await self.dispatch(session, text, user_ts=ts, opts=opts)
+        attached = False
+        if event.get("files"):
+            note = await self._fetch_attachments(event["files"], channel, thread_ts)
+            if note:
+                text = f"{text}\n\n{note}" if text else f"(No message, only files.)\n\n{note}"
+                attached = True
+            elif not text:
+                return
+        await self.dispatch(session, text, user_ts=ts, opts=opts, attached=attached)
+
+    async def _fetch_attachments(self, files: list[dict[str, Any]], channel: str, thread_ts: str) -> str:
+        """Download a message's files into this thread's directory; returns the prompt note ("" = none)."""
+        dest = self.settings.files_dir / slack_files.safe_name(f"{channel}-{thread_ts}")
+
+        async def files_info(file_id: str) -> Any:
+            return await self.client.files_info(file=file_id)  # SlackResponse: .get("file")
+
+        attachments = await slack_files.fetch_all(
+            files, dest, self.settings.slack_bot_token, self.settings.file_max_bytes,
+            fetch=self.fetch_file, files_info=files_info,
+        )
+        if failed := slack_files.failure_note(attachments):
+            await self._say(channel, thread_ts, failed)
+        return slack_files.prompt_note(attachments)
 
     # -- lanes -------------------------------------------------------------- #
-    async def dispatch(self, session: ThreadSession, text: str, *, user_ts: str, opts: dict[str, str] | None = None) -> None:
-        """Pick Claude or the local model for this message (Claude unless the router says otherwise)."""
+    async def dispatch(
+        self, session: ThreadSession, text: str, *, user_ts: str, opts: dict[str, str] | None = None,
+        attached: bool = False,
+    ) -> None:
+        """Pick Claude or the local model for this message (Claude unless the router says otherwise).
+
+        Messages with attachments always go to Claude: the local lane has no tools to read them.
+        """
         record = session.record
         opts = opts or {}
-        router = self.settings.router
+        router = "off" if attached else self.settings.router
+        if record.lane == "local" and attached:
+            await self.hand_off(session, text, user_ts=user_ts)
+            return
         if record.lane == "local":
             # Follow-up in a local thread: it stays local only while the router still says so.
             decision = None
@@ -734,7 +772,7 @@ class Bridge:
         return (
             f"*Thread status*\n• cwd: `{r.cwd}`\n• session: `{r.session_id or '(none yet)'}`\n"
             f"• mode: `{r.permission_mode}`\n• model: `{r.model or self.settings.model or 'default'}`\n"
-            + f"• effort: `{r.effort or 'default'}`\n"
+            + f"• effort: `{r.effort or self.settings.effort or 'default'}`\n"
             + (f"• model router: `{r.tier}`{' (set model/effort)' if r.routed else ''}\n" if r.tier else "")
             + (f"• lane: local `{self.settings.local_model}` (`!claude` hands it to Claude)\n" if r.lane == "local" else "")
             + f"• router: `{self.settings.router}`\n"

@@ -175,10 +175,12 @@ class Prompter(Protocol):
 class Runner:
     cli_path: str | None = None
     model: str | None = None
+    effort: str | None = None  # CC_EFFORT; None = the CLI default
     max_concurrent: int = 3
     stream_deltas: bool = False
     turn_timeout_s: float = 0
     background_wait_s: float = 3600
+    add_dirs: tuple[str, ...] = ()  # extra directories Claude may read (Slack attachments)
     settle_s: float = 3.0  # after a background task finishes, how long to wait for the CLI's follow-up turn
     semaphore: asyncio.Semaphore = field(init=False)
 
@@ -188,12 +190,13 @@ class Runner:
     def _options(self, req: TurnRequest, bridge: Any, stderr: deque[str]) -> ClaudeAgentOptions:
         return ClaudeAgentOptions(
             cwd=req.cwd,
+            add_dirs=list(self.add_dirs),
             resume=req.session_id,
             permission_mode=req.permission_mode,  # type: ignore[arg-type]
             can_use_tool=bridge,
             cli_path=self.cli_path,
             model=req.model or self.model,
-            effort=req.effort,  # type: ignore[arg-type]
+            effort=req.effort or self.effort,  # type: ignore[arg-type]
             # None would pass an *empty* system prompt; we want real Claude Code.
             system_prompt={"type": "preset", "preset": "claude_code"},
             # include "local" so "Always allow" rules written to

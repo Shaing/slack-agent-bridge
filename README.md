@@ -32,6 +32,16 @@ you:  @aLLEN what's in this repo?          ← top-level message: starts a NEW s
   thread takes its next message after the tasks end, `!stop`, or
   `CC_BACKGROUND_WAIT_S` (default 3600 s, then they are stopped).
 
+### Files
+
+Attach files (screenshots, logs, PDFs, code) to a message — top level or in a thread, with or
+without text. The bot downloads them to `CC_FILES_DIR/<channel>-<thread>/` (default
+`~/.cache/cc-slack/files`, at most `CC_FILE_MAX_MB` each, default 50) and appends their paths to
+the prompt; that directory is passed to the CLI with `--add-dir`, so Claude can `Read` them in any
+mode. A file it can't fetch gets a :warning: line in the thread. Messages with files always go to
+Claude, never the local lane. The app needs the `files:read` bot scope (in `slack-manifest.yaml`;
+after adding it, reinstall the app in Slack). The bot never deletes these files.
+
 ### Pick mode / model / directory when you start a thread
 
 Put options **before** the prompt, in any order:
@@ -44,7 +54,7 @@ cwd:~/projects/foo  mode:acceptEdits  model:opus  fix the failing tests
 ```
 
 Anything you leave out uses the defaults from `.env`
-(`CC_DEFAULT_MODE`, `CC_MODEL`, `CC_DEFAULT_CWD`).
+(`CC_DEFAULT_MODE`, `CC_MODEL`, `CC_EFFORT`, `CC_DEFAULT_CWD`).
 
 ### Change them later, inside the thread
 

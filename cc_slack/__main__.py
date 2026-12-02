@@ -26,13 +26,16 @@ async def _amain(settings: Settings) -> None:
     app = AsyncApp(token=settings.slack_bot_token, logger=logging.getLogger("slack_bolt"))
     app.client.retry_handlers.append(AsyncRateLimitErrorRetryHandler(max_retry_count=3))
 
+    settings.files_dir.mkdir(parents=True, exist_ok=True)
     runner = Runner(
         cli_path=settings.cli_path,
         model=settings.model,
+        effort=settings.effort,
         max_concurrent=settings.max_concurrent,
         stream_deltas=settings.stream_deltas,
         turn_timeout_s=settings.turn_timeout_s,
         background_wait_s=settings.background_wait_s,
+        add_dirs=(str(settings.files_dir),),
     )
     sessions = SessionRegistry(ThreadStore(settings.state_file))
     bridge = Bridge(settings, app.client, runner, sessions)
@@ -77,6 +80,7 @@ def main() -> None:
     logging.getLogger("slack_bolt").setLevel(logging.WARNING)
     logging.getLogger("slack_sdk").setLevel(logging.WARNING)
     log.info("settings from %s", env_file.resolve() if env_file.is_file() else "environment only (no .env found)")
+    log.info("defaults: model=%s effort=%s", settings.model or "CLI default", settings.effort or "CLI default")
     asyncio.run(_amain(settings))
 
 
