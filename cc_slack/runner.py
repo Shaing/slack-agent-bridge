@@ -20,6 +20,7 @@ import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
 from claude_agent_sdk import (
@@ -182,6 +183,7 @@ class Runner:
     background_wait_s: float = 3600
     add_dirs: tuple[str, ...] = ()  # extra directories Claude may read (Slack attachments)
     settle_s: float = 3.0  # after a background task finishes, how long to wait for the CLI's follow-up turn
+    append_prompt_file: Path | None = None  # CC_APPEND_PROMPT_FILE; re-read every turn
     semaphore: asyncio.Semaphore = field(init=False)
 
     def __post_init__(self) -> None:
@@ -198,13 +200,31 @@ class Runner:
             model=req.model or self.model,
             effort=req.effort or self.effort,  # type: ignore[arg-type]
             # None would pass an *empty* system prompt; we want real Claude Code.
-            system_prompt={"type": "preset", "preset": "claude_code"},
+            system_prompt=self._system_prompt(),
             # include "local" so "Always allow" rules written to
             # .claude/settings.local.json are honoured on later turns.
             setting_sources=["user", "project", "local"],
             include_partial_messages=self.stream_deltas,
             stderr=stderr.append,
         )
+
+    def _system_prompt(self) -> dict[str, str]:
+        """Claude Code's preset, plus CC_APPEND_PROMPT_FILE when set and readable.
+
+        Read on every turn so edits to the file apply without a restart. A missing or
+        unreadable file is logged and skipped: the turn still runs on the plain preset.
+        """
+        prompt = {"type": "preset", "preset": "claude_code"}
+        if self.append_prompt_file is None:
+            return prompt
+        try:
+            text = self.append_prompt_file.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            log.warning("CC_APPEND_PROMPT_FILE unreadable (%s); using the plain preset", exc)
+            return prompt
+        if text:
+            prompt["append"] = text
+        return prompt
 
     async def run_turn(
         self,

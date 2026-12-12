@@ -36,6 +36,7 @@ async def _amain(settings: Settings) -> None:
         turn_timeout_s=settings.turn_timeout_s,
         background_wait_s=settings.background_wait_s,
         add_dirs=(str(settings.files_dir),),
+        append_prompt_file=settings.append_prompt_file,
     )
     sessions = SessionRegistry(ThreadStore(settings.state_file))
     bridge = Bridge(settings, app.client, runner, sessions)

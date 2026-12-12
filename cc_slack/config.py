@@ -110,6 +110,8 @@ class Settings:
     # Slack attachments are downloaded here (one sub-directory per thread) and shown to Claude.
     files_dir: Path = Path("~/.cache/cc-slack/files").expanduser()
     file_max_bytes: int = 50 * 1024 * 1024
+    # Text appended to Claude Code's system prompt in every session (re-read each turn).
+    append_prompt_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -200,6 +202,11 @@ class Settings:
             todo_file=Path(os.path.expanduser(_env("CC_TODO_FILE"))) if _env("CC_TODO_FILE") else None,
             files_dir=Path(os.path.expanduser(_env("CC_FILES_DIR") or "~/.cache/cc-slack/files")),
             file_max_bytes=int(float(_env("CC_FILE_MAX_MB") or 50) * 1024 * 1024),
+            append_prompt_file=(
+                Path(os.path.expanduser(_env("CC_APPEND_PROMPT_FILE")))  # type: ignore[arg-type]
+                if _env("CC_APPEND_PROMPT_FILE")
+                else None
+            ),
         )
 
 

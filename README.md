@@ -136,6 +136,15 @@ It reads `CC_TODO_FILE`, or `TODO.md` in `CC_DEFAULT_CWD` if that is unset:
   the summaries are edited into the same message when they are ready.
 * `!todo list` skips the model.
 
+## Extra system prompt for every session (optional)
+
+`CC_APPEND_PROMPT_FILE=/path/to/file.md` appends that file to Claude Code's system prompt
+(the `claude_code` preset stays) in every session the bot starts or resumes. Use it for who you
+are, how you want answers, and standing rules that apply to every thread. The file is read again
+on every turn, so edits apply from the next message without a restart. If the file is missing or
+unreadable the turn runs on the plain preset and the bot logs a warning. Keep it short: it is
+sent with every request.
+
 ## Lane router: Claude or the local model (optional)
 
 With `CC_ROUTER=on`, the first message of a new thread is first classified by

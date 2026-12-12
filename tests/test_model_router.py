@@ -150,3 +150,21 @@ def test_compact_tier():
     assert c["tier"] == "simple" and c["p"] == {"tier": 0.7, "read_only": 0.9} and "lane" not in c
     assert lanes.compact(None, "tier") == {"tier": None}
     assert json.dumps(c)
+
+
+def test_append_prompt_file_is_reread_each_turn(tmp_path):
+    f = tmp_path / "profile.md"
+    runner = Runner(append_prompt_file=f)
+    req = TurnRequest("k", "p", "/tmp")
+    # missing file: plain preset, no crash
+    assert runner._options(req, None, deque()).system_prompt == {"type": "preset", "preset": "claude_code"}
+    f.write_text("  you are my assistant\n", encoding="utf-8")
+    assert runner._options(req, None, deque()).system_prompt == {
+        "type": "preset", "preset": "claude_code", "append": "you are my assistant"}
+    f.write_text("changed", encoding="utf-8")
+    assert runner._options(req, None, deque()).system_prompt["append"] == "changed"
+
+
+def test_no_append_prompt_file_keeps_plain_preset():
+    opts = Runner()._options(TurnRequest("k", "p", "/tmp"), None, deque())
+    assert opts.system_prompt == {"type": "preset", "preset": "claude_code"}
